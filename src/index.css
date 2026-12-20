@@ -1,0 +1,95 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-brand-teal: #0F766E;
+  --color-brand-teal-dark: #0D645D;
+  --color-brand-teal-soft: #E6F6F4;
+  --color-brand-navy: #172554;
+  --color-brand-navy-muted: #334155;
+  --color-canvas: #F0FDF4;
+  --color-surface: #FFFFFF;
+  --color-surface-subtle: #F7FCF9;
+  --color-border-hairline: #D7E5DD;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #F0FDF4;
+    color: #172554;
+    scroll-behavior: smooth;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    &:focus-visible {
+      outline: 2px solid #0F766E;
+      outline-offset: 2px;
+    }
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes wlFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.wl-fade-in {
+  animation: wlFadeIn 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes wlWave {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.wl-wave-bar {
+  transform-origin: center;
+  animation: wlWave 1.15s ease-in-out infinite;
+}
+
+.wl-wave-paused {
+  animation-play-state: paused;
+  transform: scaleY(0.22);
+}
+
+@keyframes wlRecPulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.wl-rec-dot {
+  animation: wlRecPulse 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wl-fade-in,
+  .wl-wave-bar,
+  .wl-rec-dot {
+    animation: none;
+  }
+}

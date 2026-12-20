@@ -1,0 +1,6 @@
+{
+  "name": "WardLearn",
+  "description": "Clinical teaching transformed into doctor-reviewed, interdisciplinary learning experiences for medical and engineering students.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
