@@ -113,6 +113,18 @@ export interface TeachingSession {
   engineeringPerspective: PerspectiveBlock;
   flashcards: FlashcardItem[];
   quiz: QuizQuestion[];
+  audioSourceType?: 'microphone' | 'upload' | 'demo';
+  uncertainNotes?: string[];
+  transcriptionModel?: string;
+}
+
+export interface PendingAudioCapture {
+  blob: Blob;
+  mimeType: string;
+  fileName: string;
+  sourceType: 'microphone' | 'upload';
+  durationSeconds: number;
+  objectUrl: string;
 }
 
 export interface CohortStudent {
@@ -141,6 +153,102 @@ export interface AssistantMessage {
   sourceLabel?: string;
 }
 
+export interface DemoStudentProfile {
+  id: string;
+  name: string;
+  track: 'Medical' | 'Engineering' | 'Dual Track';
+  yearLabel: string;
+  avatarInitials: string;
+  preferredPerspective: PerspectiveMode;
+}
+
+export type AdaptiveQuestionType =
+  | 'mcq'
+  | 'short_answer'
+  | 'understanding'
+  | 'clinical_reasoning';
+
+export type TopicStatus = 'not_started' | 'practicing' | 'needs_revision' | 'mastered';
+
+export interface SessionTopic {
+  id: string;
+  name: string;
+  shortGapHint: string;
+  sourceSection: string;
+  category: 'Foundational' | 'Clinical' | 'Engineering';
+  perspective: PerspectiveMode;
+}
+
+export interface AdaptiveQuestion {
+  id: string;
+  sessionId: string;
+  topicId: string;
+  topicName: string;
+  type: AdaptiveQuestionType;
+  category: 'Foundational' | 'Clinical' | 'Engineering';
+  sourceSection: string;
+  prompt: string;
+  options?: string[];
+  correctIndex?: number;
+  acceptedKeywords?: string[];
+  referenceAnswer: string;
+  explanation: string;
+  disclaimerNote?: string;
+}
+
+export interface AdaptiveQuestionAttempt {
+  id: string;
+  questionId: string;
+  topicId: string;
+  type: AdaptiveQuestionType;
+  correct: boolean;
+  timestamp: string;
+  studentResponse: string;
+}
+
+export interface TopicMasteryState {
+  topicId: string;
+  topicName: string;
+  sourceSection: string;
+  category: 'Foundational' | 'Clinical' | 'Engineering';
+  attempts: number;
+  correct: number;
+  incorrect: number;
+  consecutiveCorrect: number;
+  missedQuestionIds: string[];
+  lastOutcome: 'correct' | 'incorrect';
+  lastAttemptAt: string;
+}
+
+export interface SessionRevisionProgress {
+  sessionId: string;
+  quizAttempts: number;
+  totalAnswered: number;
+  correctAnswers: number;
+  incorrectAnswers: number;
+  topics: Record<string, TopicMasteryState>;
+  missedQuestionIds: string[];
+  recentAttempts: AdaptiveQuestionAttempt[];
+  visitedPerspectives: PerspectiveMode[];
+  lastPracticedAt?: string;
+}
+
+export interface RevisionRecommendation {
+  id: string;
+  title: string;
+  reason: string;
+  actionType:
+    | 'practice_topic'
+    | 'retake_missed'
+    | 'open_perspective'
+    | 'open_flashcards'
+    | 'start_quiz';
+  actionLabel: string;
+  topicId?: string;
+  perspective?: PerspectiveMode;
+  priority: number;
+}
+
 export interface StudentProgressState {
   completedSessionIds: string[];
   lastViewedSessionId: string;
@@ -149,10 +257,13 @@ export interface StudentProgressState {
   quizScores: Record<string, { correct: number; total: number }>;
   preferredPerspective: PerspectiveMode;
   assistantHistory: Record<string, AssistantMessage[]>;
+  sessionRevision: Record<string, SessionRevisionProgress>;
 }
 
 export interface WardLearnState {
   role: UserRole;
+  activeStudentId: string;
   sessions: TeachingSession[];
   progress: StudentProgressState;
+  studentProgressById: Record<string, StudentProgressState>;
 }

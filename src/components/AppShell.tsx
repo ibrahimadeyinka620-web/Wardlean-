@@ -22,6 +22,7 @@ interface AppShellProps {
   pageTitle: string;
   breadcrumb?: string;
   headerAction?: ReactNode;
+  studentName?: string;
   children: ReactNode;
 }
 
@@ -47,10 +48,11 @@ export function AppShell({
   pageTitle,
   breadcrumb,
   headerAction,
+  studentName = 'Alex Okonkwo',
   children,
 }: AppShellProps) {
   const navItems = role === 'doctor' ? DOCTOR_NAV : STUDENT_NAV;
-  const userName = role === 'doctor' ? 'Dr. Maya Patel' : 'Alex Okonkwo';
+  const userName = role === 'doctor' ? 'Dr. Maya Patel' : studentName;
   const userMeta =
     role === 'doctor' ? 'Doctor / Educator' : 'Student / Learner';
   const userAvatar = role === 'doctor' ? DOCTOR_AVATAR_URL : STUDENT_AVATAR_URL;
@@ -146,7 +148,7 @@ export function AppShell({
               DEMO DATA — NOT FOR REAL PATIENTS
             </p>
             <p className="mt-1 text-[11px] leading-relaxed text-[#475569]">
-              Fictional educational records only. No real audio or patient info is stored.
+              Fictional or authorized teaching only. Audio is temporary and discarded after transcription.
             </p>
           </div>
           <div className="flex items-center gap-3 px-1">

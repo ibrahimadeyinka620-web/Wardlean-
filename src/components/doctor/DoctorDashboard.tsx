@@ -1,7 +1,7 @@
 import { ArrowRight, CheckCircle2, Clock, Mic, Share2 } from 'lucide-react';
 import type { TeachingSession } from '../../types';
 import { formatDurationLabel } from '../../utils/workflow';
-import { ORTHO_DIAGRAM_URL } from '../../data/demoData';
+import { WARD_ROUND_HERO_URL } from '../../data/demoData';
 import { ImageWithFallback } from '../ImageWithFallback';
 
 interface DoctorDashboardProps {
@@ -65,10 +65,10 @@ export function DoctorDashboard({
             )}
           </div>
         </div>
-        <div className="lg:col-span-5 relative min-h-[200px] lg:min-h-0 border-t lg:border-t-0 lg:border-l border-[#E6F0EA] bg-[#F0FDF4]">
+        <div className="lg:col-span-5 relative min-h-[220px] lg:min-h-0 border-t lg:border-t-0 lg:border-l border-[#E6F0EA] bg-[#F0FDF4]">
           <ImageWithFallback
-            src={ORTHO_DIAGRAM_URL}
-            alt="Editorial illustration of an orthopaedic locking plate teaching diagram"
+            src={WARD_ROUND_HERO_URL}
+            alt="Senior physician and trainee conducting a bedside hospital ward round while reviewing a chart near an X-ray lightbox"
             fallbackLabel="Clinical Teaching Companion"
             className="w-full h-full object-cover object-center"
           />

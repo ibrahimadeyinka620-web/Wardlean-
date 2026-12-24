@@ -1,62 +1,229 @@
-import { useEffect, useRef, useState } from 'react';
-import { Check, Loader2 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  Loader2,
+  RotateCcw,
+  Trash2,
+} from 'lucide-react';
+import type {
+  AudienceType,
+  PendingAudioCapture,
+  TeachingSession,
+} from '../../types';
+import {
+  buildTranscribedDraftSession,
+  type GeneratedMaterialsPayload,
+} from '../../utils/transcription';
 
 interface AIProcessingScreenProps {
   topic: string;
   department: string;
-  onComplete: () => void;
+  audience: AudienceType;
+  markers: string[];
+  pendingAudio: PendingAudioCapture | null;
+  onDeleteAudio: () => void;
+  onComplete: (draftSession: TeachingSession) => void;
+  onBackToCapture: () => void;
 }
 
 const STAGES = [
   {
-    id: 'organize',
-    label: 'Organizing discussion',
-    detail: 'Grouping clinical explanations and student questions',
+    id: 'prepare',
+    label: 'Preparing teaching audio',
+    detail: 'Validating audio format and encoding for secure server upload',
   },
   {
-    id: 'transcript',
-    label: 'Preparing transcript',
-    detail: 'Formatting fictional speaker turns with timestamps',
+    id: 'transcribe',
+    label: 'Transcribing speech with Gemini',
+    detail: 'Converting recorded teaching audio into verbatim transcript text',
   },
   {
-    id: 'extract',
-    label: 'Extracting teaching points',
-    detail: 'Identifying terminology and core concepts',
+    id: 'generate',
+    label: 'Generating teaching materials',
+    detail:
+      'Structuring summary, key points, terminology, perspectives, and study deck from the transcript',
   },
   {
-    id: 'structure',
-    label: 'Structuring learning material',
-    detail: 'Separating doctor-review draft and interdisciplinary notes',
+    id: 'draft',
+    label: 'Preparing doctor review draft',
+    detail: 'Highlighting uncertain segments before clinician inspection',
   },
 ];
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIndex = result.indexOf(',');
+      if (commaIndex === -1) {
+        reject(new Error('Failed to encode audio payload.'));
+        return;
+      }
+      resolve(result.slice(commaIndex + 1));
+    };
+    reader.onerror = () => reject(new Error('Could not read audio data from memory.'));
+    reader.readAsDataURL(blob);
+  });
+}
 
 export function AIProcessingScreen({
   topic,
   department,
+  audience,
+  markers,
+  pendingAudio,
+  onDeleteAudio,
   onComplete,
+  onBackToCapture,
 }: AIProcessingScreenProps) {
   const [activeIndex, setActiveIndex] = useState(0);
-  const completedRef = useRef(false);
+  const [errorState, setErrorState] = useState<string | null>(null);
+  const [transcriptionResult, setTranscriptionResult] = useState<{
+    transcriptText: string;
+    modelUsed: string;
+    hasInaudible: boolean;
+  } | null>(null);
+  const [audioDeletedEarly, setAudioDeletedEarly] = useState(false);
 
-  const finishOnce = () => {
-    if (completedRef.current) return;
-    completedRef.current = true;
-    onComplete();
-  };
+  const startedRef = useRef(false);
+  const completedRef = useRef(false);
+  const cancelledRef = useRef(false);
+
+  const runPipeline = useCallback(
+    async (existingTranscript?: {
+      transcriptText: string;
+      modelUsed: string;
+      hasInaudible: boolean;
+    }) => {
+      if (completedRef.current) return;
+      setErrorState(null);
+
+      try {
+        let currentTranscript = existingTranscript ?? transcriptionResult;
+
+        if (!currentTranscript) {
+          if (!pendingAudio) {
+            setErrorState(
+              'Audio data is missing from memory. Please return and record or upload your audio again.'
+            );
+            return;
+          }
+
+          setActiveIndex(0);
+          const audioBase64 = await blobToBase64(pendingAudio.blob);
+          if (cancelledRef.current) return;
+
+          setActiveIndex(1);
+          const transcribeRes = await fetch('/api/audio/transcribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              audioBase64,
+              mimeType: pendingAudio.mimeType,
+              fileName: pendingAudio.fileName,
+            }),
+          });
+
+          const transcribeData = (await transcribeRes.json().catch(() => ({}))) as {
+            transcriptText?: string;
+            modelUsed?: string;
+            hasInaudible?: boolean;
+            error?: string;
+          };
+
+          if (cancelledRef.current) return;
+
+          if (!transcribeRes.ok || !transcribeData.transcriptText) {
+            setErrorState(
+              transcribeData.error ??
+                'Audio transcription failed. Please verify your audio or retry.'
+            );
+            return;
+          }
+
+          currentTranscript = {
+            transcriptText: transcribeData.transcriptText,
+            modelUsed: transcribeData.modelUsed ?? 'gemini-3.5-transcribe',
+            hasInaudible: Boolean(transcribeData.hasInaudible),
+          };
+          setTranscriptionResult(currentTranscript);
+        }
+
+        // Step 3: Generate grounded WardLearn teaching materials from the real transcript
+        setActiveIndex(2);
+        const genRes = await fetch('/api/audio/generate-materials', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            transcriptText: currentTranscript.transcriptText,
+            topic,
+            department,
+            audience,
+            durationSeconds: pendingAudio?.durationSeconds ?? 30,
+            markers,
+          }),
+        });
+
+        const genData = (await genRes.json().catch(() => ({}))) as {
+          materials?: GeneratedMaterialsPayload;
+          error?: string;
+        };
+
+        if (cancelledRef.current) return;
+
+        if (!genRes.ok || !genData.materials) {
+          setErrorState(
+            genData.error ??
+              'Could not generate structured teaching materials from the transcript.'
+          );
+          return;
+        }
+
+        setActiveIndex(3);
+        const draft = buildTranscribedDraftSession({
+          materials: genData.materials,
+          department,
+          audience,
+          durationSeconds: pendingAudio?.durationSeconds ?? 30,
+          sourceType: pendingAudio?.sourceType ?? 'microphone',
+          transcriptionModel: currentTranscript.modelUsed,
+        });
+
+        if (currentTranscript.hasInaudible && (!draft.uncertainNotes || draft.uncertainNotes.length === 0)) {
+          draft.uncertainNotes = [
+            'Parts of the recording were marked [inaudible]. Please inspect the transcript before approving.',
+          ];
+        }
+
+        setActiveIndex(4);
+        if (!completedRef.current) {
+          completedRef.current = true;
+          onComplete(draft);
+        }
+      } catch {
+        if (!cancelledRef.current) {
+          setErrorState(
+            'Network error while communicating with the WardLearn Gemini server. Please check your connection and retry.'
+          );
+        }
+      }
+    },
+    [audience, department, markers, onComplete, pendingAudio, topic, transcriptionResult]
+  );
 
   useEffect(() => {
-    const timers: number[] = [];
-    timers.push(window.setTimeout(() => setActiveIndex(1), 650));
-    timers.push(window.setTimeout(() => setActiveIndex(2), 1350));
-    timers.push(window.setTimeout(() => setActiveIndex(3), 2050));
-    timers.push(window.setTimeout(() => setActiveIndex(4), 2750));
-    timers.push(window.setTimeout(finishOnce, 3250));
-
+    cancelledRef.current = false;
+    if (!startedRef.current) {
+      startedRef.current = true;
+      void runPipeline();
+    }
     return () => {
-      timers.forEach((t) => window.clearTimeout(t));
+      cancelledRef.current = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [runPipeline]);
 
   const progressPercent = Math.min(100, Math.round((activeIndex / STAGES.length) * 100));
 
@@ -65,10 +232,10 @@ export function AIProcessingScreen({
       <div className="rounded-2xl bg-white border border-[#D7E5DD] p-6 md:p-8 space-y-6">
         <div className="space-y-2 text-center">
           <p className="text-xs font-medium text-[#0F766E]">
-            Simulated Demo Processing · No real AI API called
+            Server-Side Gemini Audio Pipeline · DEMO DATA — NOT FOR REAL PATIENTS
           </p>
           <h2 className="text-2xl font-bold tracking-tight text-[#172554]">
-            Preparing teaching material for review
+            Transcribing &amp; organizing teaching material
           </h2>
           <p className="text-sm text-[#475569]">
             {topic.trim() || `${department} Teaching Round`} · {department}
@@ -101,24 +268,33 @@ export function AIProcessingScreen({
         <ol className="divide-y divide-[#E6F0EA] border border-[#E6F0EA] rounded-xl overflow-hidden">
           {STAGES.map((stage, index) => {
             const done = activeIndex > index;
-            const current = activeIndex === index;
+            const current = activeIndex === index && !errorState;
+            const failedHere = activeIndex === index && Boolean(errorState);
             return (
               <li
                 key={stage.id}
                 className={`p-4 flex items-center gap-3.5 transition-colors ${
-                  current ? 'bg-[#F7FCF9]' : 'bg-white'
+                  failedHere
+                    ? 'bg-[#FEF2F2]'
+                    : current
+                      ? 'bg-[#F7FCF9]'
+                      : 'bg-white'
                 }`}
               >
                 <div
                   className={`h-8 w-8 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                    done
-                      ? 'bg-[#0F766E] text-white'
-                      : current
-                        ? 'bg-[#E6F6F4] text-[#0F766E]'
-                        : 'bg-[#F1F5F9] text-[#94A3B8]'
+                    failedHere
+                      ? 'bg-[#FEE2E2] text-[#DC2626]'
+                      : done
+                        ? 'bg-[#0F766E] text-white'
+                        : current
+                          ? 'bg-[#E6F6F4] text-[#0F766E]'
+                          : 'bg-[#F1F5F9] text-[#94A3B8]'
                   }`}
                 >
-                  {done ? (
+                  {failedHere ? (
+                    <AlertCircle className="h-4 w-4" />
+                  ) : done ? (
                     <Check className="h-4 w-4" strokeWidth={2.4} />
                   ) : current ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -131,7 +307,7 @@ export function AIProcessingScreen({
                 <div className="min-w-0">
                   <p
                     className={`text-sm font-semibold ${
-                      done || current ? 'text-[#172554]' : 'text-[#64748B]'
+                      done || current || failedHere ? 'text-[#172554]' : 'text-[#64748B]'
                     }`}
                   >
                     {stage.label}
@@ -143,15 +319,67 @@ export function AIProcessingScreen({
           })}
         </ol>
 
-        <div className="flex justify-center">
-          <button
-            type="button"
-            onClick={finishOnce}
-            className="text-xs font-semibold text-[#0F766E] hover:text-[#0D645D] transition-colors cursor-pointer min-h-[36px] px-3"
+        {/* Transcript Preview + Immediate Audio Deletion Option once transcribed */}
+        {transcriptionResult && (
+          <div className="rounded-xl bg-[#F7FCF9] border border-[#D7E5DD] p-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#172554]">
+                Transcript captured ({transcriptionResult.modelUsed})
+              </p>
+              {pendingAudio && !audioDeletedEarly ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeleteAudio();
+                    setAudioDeletedEarly(true);
+                  }}
+                  className="text-xs font-medium text-[#DC2626] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete raw audio now
+                </button>
+              ) : (
+                <span className="text-[11px] font-medium text-[#0F766E]">
+                  Raw audio removed from memory
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-[#334155] leading-relaxed line-clamp-3">
+              {transcriptionResult.transcriptText}
+            </p>
+          </div>
+        )}
+
+        {/* Error & Recovery Controls */}
+        {errorState && (
+          <div
+            role="alert"
+            className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] p-4 space-y-3 text-xs text-[#991B1B]"
           >
-            Continue to Doctor Review now
-          </button>
-        </div>
+            <div className="flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 text-[#DC2626] shrink-0 mt-0.5" />
+              <p className="leading-relaxed">{errorState}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void runPipeline(transcriptionResult ?? undefined)}
+                className="min-h-[38px] px-3.5 rounded-lg bg-[#0F766E] hover:bg-[#0D645D] text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                {transcriptionResult ? 'Retry material generation' : 'Retry transcription'}
+              </button>
+              <button
+                type="button"
+                onClick={onBackToCapture}
+                className="min-h-[38px] px-3.5 rounded-lg bg-white border border-[#FECACA] text-[#991B1B] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Back to Audio Capture
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

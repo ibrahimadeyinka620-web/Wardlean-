@@ -5,23 +5,56 @@ import {
   ChevronRight,
   RotateCcw,
 } from 'lucide-react';
-import type { StudentProgressState, TeachingSession } from '../../types';
+import type {
+  AdaptiveQuestion,
+  DemoStudentProfile,
+  PerspectiveMode,
+  StudentProgressState,
+  TeachingSession,
+} from '../../types';
 import { calculateQuizScore, calculateRevisionStats } from '../../utils/workflow';
+import {
+  getSessionProgressSummary,
+  resolveTopicForCategory,
+} from '../../utils/revisionEngine';
+import { ReviseThisSession } from './ReviseThisSession';
 
 interface StudentRevisionProps {
   sessions: TeachingSession[];
   progress: StudentProgressState;
+  students: DemoStudentProfile[];
+  activeStudentId: string;
+  onSelectStudent: (studentId: string) => void;
   initialSessionId?: string;
+  initialMode?: 'revise' | 'flashcards' | 'quiz';
   onRateFlashcard: (cardId: string, status: 'mastered' | 'review') => void;
-  onSaveQuizScore: (sessionId: string, correct: number, total: number) => void;
+  onSaveQuizScore: (
+    sessionId: string,
+    correct: number,
+    total: number,
+    answers: Record<string, number>
+  ) => void;
+  onRecordAdaptiveAttempt: (
+    session: TeachingSession,
+    question: AdaptiveQuestion,
+    correct: boolean,
+    studentResponse: string
+  ) => void;
+  onOpenPerspective: (session: TeachingSession, perspective: PerspectiveMode) => void;
 }
 
 export function StudentRevision({
   sessions,
   progress,
+  students,
+  activeStudentId,
+  onSelectStudent,
   initialSessionId,
+  initialMode = 'revise',
   onRateFlashcard,
   onSaveQuizScore,
+  onRecordAdaptiveAttempt,
+  onOpenPerspective,
 }: StudentRevisionProps) {
   const sharedSessions = sessions.filter((s) => s.status === 'shared');
   const [selectedSessionId, setSelectedSessionId] = useState(
@@ -29,7 +62,7 @@ export function StudentRevision({
       ? initialSessionId
       : sharedSessions[0]?.id ?? ''
   );
-  const [mode, setMode] = useState<'flashcards' | 'quiz'>('flashcards');
+  const [mode, setMode] = useState<'revise' | 'flashcards' | 'quiz'>(initialMode);
 
   // Flashcards state
   const [cardIndex, setCardIndex] = useState(0);
@@ -41,6 +74,8 @@ export function StudentRevision({
 
   const activeSession =
     sharedSessions.find((s) => s.id === selectedSessionId) ?? sharedSessions[0];
+  const activeStudent =
+    students.find((s) => s.id === activeStudentId) ?? students[0];
 
   const stats = calculateRevisionStats(
     sessions,
@@ -57,6 +92,12 @@ export function StudentRevision({
       </div>
     );
   }
+
+  const activeSessionRevision = progress.sessionRevision?.[activeSession.id];
+  const activeSessionSummary = getSessionProgressSummary(
+    activeSession,
+    activeSessionRevision
+  );
 
   const cards = activeSession.flashcards;
   const safeCardIndex = Math.min(cardIndex, Math.max(0, cards.length - 1));
@@ -78,6 +119,14 @@ export function StudentRevision({
     setQuizSubmitted(false);
   };
 
+  const handleStudentChange = (studentId: string) => {
+    onSelectStudent(studentId);
+    setCardIndex(0);
+    setFlipped(false);
+    setAnswers({});
+    setQuizSubmitted(false);
+  };
+
   const handleRateCard = (status: 'mastered' | 'review') => {
     if (!currentCard) return;
     onRateFlashcard(currentCard.id, status);
@@ -90,7 +139,12 @@ export function StudentRevision({
   const handleSubmitQuiz = () => {
     if (!allAnswered) return;
     setQuizSubmitted(true);
-    onSaveQuizScore(activeSession.id, quizResult.correct, quizResult.total);
+    onSaveQuizScore(
+      activeSession.id,
+      quizResult.correct,
+      quizResult.total,
+      answers
+    );
   };
 
   const handleRetryQuiz = () => {
@@ -125,7 +179,9 @@ export function StudentRevision({
           <p className="text-2xl font-bold text-[#172554] tabular-nums">
             {stats.quizzesCompleted}/{stats.totalSharedSessions}
           </p>
-          <p className="text-xs text-[#475569]">Fictional demo questions</p>
+          <p className="text-xs text-[#475569] tabular-nums">
+            {activeSessionSummary.topicsMastered}/{activeSessionSummary.totalTopics} topics mastered in this session
+          </p>
         </div>
 
         <div className="rounded-2xl bg-white border border-[#D7E5DD] p-5 space-y-1">
@@ -133,39 +189,73 @@ export function StudentRevision({
           <p className="text-2xl font-bold text-[#0F766E] tabular-nums">
             {stats.quizzesCompleted > 0 ? `${stats.averageQuizPercent}%` : '—'}
           </p>
-          <p className="text-xs text-[#475569]">Across completed sessions</p>
+          <p className="text-xs text-[#475569]">
+            Saved locally for {activeStudent.name}
+          </p>
         </div>
       </div>
 
-      {/* Session Selector & Mode Toggle */}
-      <div className="rounded-2xl bg-white border border-[#D7E5DD] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex-1 min-w-0">
-          <label htmlFor="revision-session" className="sr-only">
-            Select session for revision
-          </label>
-          <select
-            id="revision-session"
-            value={activeSession.id}
-            onChange={(e) => handleSessionChange(e.target.value)}
-            className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#F7FCF9] border border-[#D7E5DD] text-sm font-semibold text-[#172554] cursor-pointer"
-          >
-            {sharedSessions.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.title} ({s.shareCode})
-              </option>
-            ))}
-          </select>
+      {/* Session Selector, Learner Selector & Mode Toggle */}
+      <div className="rounded-2xl bg-white border border-[#D7E5DD] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 min-w-0">
+          <div className="flex-1 min-w-0">
+            <label htmlFor="revision-session" className="sr-only">
+              Select session for revision
+            </label>
+            <select
+              id="revision-session"
+              value={activeSession.id}
+              onChange={(e) => handleSessionChange(e.target.value)}
+              className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#F7FCF9] border border-[#D7E5DD] text-sm font-semibold text-[#172554] cursor-pointer"
+            >
+              {sharedSessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.title} ({s.shareCode})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="sm:w-52 shrink-0">
+            <label htmlFor="revision-student" className="sr-only">
+              Active demo learner
+            </label>
+            <select
+              id="revision-student"
+              value={activeStudentId}
+              onChange={(e) => handleStudentChange(e.target.value)}
+              className="w-full min-h-[42px] px-3 rounded-xl bg-[#F7FCF9] border border-[#D7E5DD] text-xs font-semibold text-[#172554] cursor-pointer"
+            >
+              {students.map((st) => (
+                <option key={st.id} value={st.id}>
+                  Learner: {st.name}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
         <div
           role="group"
           aria-label="Revision mode"
-          className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F0FDF4] border border-[#D7E5DD] shrink-0"
+          className="grid grid-cols-3 lg:inline-flex items-center gap-1 p-1 rounded-xl bg-[#F0FDF4] border border-[#D7E5DD] shrink-0"
         >
+          <button
+            type="button"
+            onClick={() => setMode('revise')}
+            aria-pressed={mode === 'revise'}
+            className={`min-h-[36px] px-2 sm:px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap text-center ${
+              mode === 'revise'
+                ? 'bg-white text-[#172554] shadow-xs'
+                : 'text-[#475569] hover:text-[#172554]'
+            }`}
+          >
+            <span className="sm:hidden">Revise</span>
+            <span className="hidden sm:inline">Revise This Session</span>
+          </button>
           <button
             type="button"
             onClick={() => setMode('flashcards')}
             aria-pressed={mode === 'flashcards'}
-            className={`min-h-[36px] px-4 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`min-h-[36px] px-2 sm:px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap text-center ${
               mode === 'flashcards'
                 ? 'bg-white text-[#172554] shadow-xs'
                 : 'text-[#475569] hover:text-[#172554]'
@@ -177,19 +267,30 @@ export function StudentRevision({
             type="button"
             onClick={() => setMode('quiz')}
             aria-pressed={mode === 'quiz'}
-            className={`min-h-[36px] px-4 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`min-h-[36px] px-2 sm:px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap text-center ${
               mode === 'quiz'
                 ? 'bg-white text-[#172554] shadow-xs'
                 : 'text-[#475569] hover:text-[#172554]'
             }`}
           >
-            Session Quiz
+            <span className="sm:hidden">Quiz</span>
+            <span className="hidden sm:inline">Session Quiz</span>
           </button>
         </div>
       </div>
 
       {/* Mode Body */}
-      {mode === 'flashcards' ? (
+      {mode === 'revise' ? (
+        <ReviseThisSession
+          session={activeSession}
+          studentName={activeStudent.name}
+          revisionProgress={activeSessionRevision}
+          masteredFlashcardIds={progress.masteredFlashcardIds}
+          onRecordAttempt={onRecordAdaptiveAttempt}
+          onOpenPerspective={onOpenPerspective}
+          onOpenFlashcards={() => setMode('flashcards')}
+        />
+      ) : mode === 'flashcards' ? (
         <div className="max-w-2xl mx-auto space-y-5">
           {currentCard ? (
             <>
@@ -280,25 +381,38 @@ export function StudentRevision({
             <div className="rounded-2xl bg-[#E6F6F4] border border-[#0F766E]/25 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <p className="text-xs font-semibold text-[#0F766E]">
-                  Quiz result saved (Demo)
+                  Quiz result saved for {activeStudent.name} (Demo)
                 </p>
                 <p className="mt-1 text-xl font-bold text-[#172554] tabular-nums">
                   {quizResult.correct} / {quizResult.total} correct ({quizResult.percent}%)
                 </p>
+                <p className="mt-1 text-xs text-[#475569]">
+                  Attempts now update your weak-topic detection and Recommended Next list.
+                </p>
               </div>
-              <button
-                type="button"
-                onClick={handleRetryQuiz}
-                className="min-h-[42px] px-4 rounded-xl bg-white border border-[#D7E5DD] text-xs font-semibold text-[#172554] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Retry quiz
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMode('revise')}
+                  className="min-h-[42px] px-4 rounded-xl bg-[#0F766E] hover:bg-[#0D645D] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  Revise This Session
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRetryQuiz}
+                  className="min-h-[42px] px-4 rounded-xl bg-white border border-[#D7E5DD] text-xs font-semibold text-[#172554] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Retry quiz
+                </button>
+              </div>
             </div>
           )}
 
           {quizQuestions.map((q, idx) => {
             const chosen = answers[q.id];
+            const topicRef = resolveTopicForCategory(activeSession, q.category);
             return (
               <section
                 key={q.id}
@@ -306,7 +420,7 @@ export function StudentRevision({
               >
                 <div className="space-y-1">
                   <p className="text-xs font-medium text-[#475569]">
-                    Question {idx + 1} of {quizQuestions.length} · {q.category}
+                    Question {idx + 1} of {quizQuestions.length} · {q.category} · {topicRef.name}
                   </p>
                   <h3 className="text-base font-semibold text-[#172554]">
                     {q.question}
@@ -348,12 +462,17 @@ export function StudentRevision({
                   })}
                 </div>
                 {quizSubmitted && (
-                  <p className="text-xs leading-relaxed text-[#475569] pt-2 border-t border-[#E6F0EA]">
-                    <span className="font-semibold text-[#172554]">
-                      Explanation:
-                    </span>{' '}
-                    {q.explanation}
-                  </p>
+                  <div className="text-xs leading-relaxed text-[#475569] pt-2 border-t border-[#E6F0EA] space-y-1">
+                    <p>
+                      <span className="font-semibold text-[#172554]">
+                        Explanation:
+                      </span>{' '}
+                      {q.explanation}
+                    </p>
+                    <p className="text-[11px] text-[#0F766E] font-medium">
+                      Approved session topic: {topicRef.name} ({topicRef.sourceSection})
+                    </p>
+                  </div>
                 )}
               </section>
             );

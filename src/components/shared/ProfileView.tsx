@@ -1,5 +1,5 @@
 import { RotateCcw, ShieldCheck } from 'lucide-react';
-import type { PerspectiveMode, UserRole } from '../../types';
+import type { DemoStudentProfile, PerspectiveMode, UserRole } from '../../types';
 import { DOCTOR_AVATAR_URL, STUDENT_AVATAR_URL } from '../../data/demoData';
 import { ImageWithFallback } from '../ImageWithFallback';
 
@@ -9,6 +9,9 @@ interface ProfileViewProps {
   onChangePerspective: (mode: PerspectiveMode) => void;
   onSwitchRole: (role: UserRole) => void;
   onResetDemo: () => void;
+  students?: DemoStudentProfile[];
+  activeStudentId?: string;
+  onSelectStudent?: (studentId: string) => void;
 }
 
 const WORKFLOW_STEPS = [
@@ -25,16 +28,21 @@ export function ProfileView({
   onChangePerspective,
   onSwitchRole,
   onResetDemo,
+  students = [],
+  activeStudentId,
+  onSelectStudent,
 }: ProfileViewProps) {
   const isDoctor = role === 'doctor';
+  const activeStudent =
+    students.find((s) => s.id === activeStudentId) ?? students[0];
 
   return (
     <div className="wl-fade-in max-w-2xl mx-auto space-y-6">
       <div className="rounded-2xl bg-white border border-[#D7E5DD] p-6 md:p-8 flex flex-col sm:flex-row sm:items-center gap-5">
         <ImageWithFallback
           src={isDoctor ? DOCTOR_AVATAR_URL : STUDENT_AVATAR_URL}
-          alt={isDoctor ? 'Dr. Maya Patel' : 'Alex Okonkwo'}
-          fallbackLabel={isDoctor ? 'MP' : 'AO'}
+          alt={isDoctor ? 'Dr. Maya Patel' : activeStudent?.name ?? 'Alex Okonkwo'}
+          fallbackLabel={isDoctor ? 'MP' : activeStudent?.avatarInitials ?? 'AO'}
           className="h-20 w-20 rounded-full object-cover object-top border border-[#D7E5DD] shrink-0"
         />
         <div className="space-y-1">
@@ -42,15 +50,48 @@ export function ProfileView({
             {isDoctor ? 'Doctor / Educator · Fictional User' : 'Student / Learner · Fictional User'}
           </p>
           <h2 className="text-2xl font-bold text-[#172554]">
-            {isDoctor ? 'Dr. Maya Patel' : 'Alex Okonkwo'}
+            {isDoctor ? 'Dr. Maya Patel' : activeStudent?.name ?? 'Alex Okonkwo'}
           </h2>
           <p className="text-sm text-[#475569]">
             {isDoctor
               ? 'Consultant Orthopaedic Educator · WardLearn Teaching Hospital (Demo)'
-              : 'Year 4 Medical & Biomedical Engineering Cohort (Demo)'}
+              : `${activeStudent?.yearLabel ?? 'Year 4 Medical & Biomedical Engineering'} · ${activeStudent?.track ?? 'Dual Track'} (Demo)`}
           </p>
         </div>
       </div>
+
+      {/* Demo Student Switcher */}
+      {!isDoctor && students.length > 1 && onSelectStudent && (
+        <section className="rounded-2xl bg-white border border-[#D7E5DD] p-6 space-y-3">
+          <h3 className="text-base font-semibold text-[#172554]">
+            Active demo learner
+          </h3>
+          <p className="text-sm text-[#475569]">
+            Revision progress, weak topics, and quiz history are stored separately for each student in this browser.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+            {students.map((st) => {
+              const active = st.id === activeStudent?.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => onSelectStudent(st.id)}
+                  aria-pressed={active}
+                  className={`min-h-[54px] px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#E6F6F4] border-[#0F766E] text-[#172554]'
+                      : 'bg-[#F7FCF9] border-[#D7E5DD] text-[#334155]'
+                  }`}
+                >
+                  <p className="text-xs font-bold text-[#172554] truncate">{st.name}</p>
+                  <p className="text-[11px] text-[#475569] truncate">{st.track}</p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Student Perspective Preference */}
       {!isDoctor && (

@@ -15,32 +15,106 @@ import { StudentLearningLibrary } from './components/student/StudentLearningLibr
 import { LearningSessionView } from './components/student/LearningSessionView';
 import { StudentRevision } from './components/student/StudentRevision';
 import { ProfileView } from './components/shared/ProfileView';
-import { createInitialState } from './data/demoData';
+import {
+  createEmptyStudentProgress,
+  createInitialState,
+  DEMO_STUDENTS,
+} from './data/demoData';
 import type {
+  AdaptiveQuestion,
   AssistantMessage,
   AudienceType,
   DoctorFlowView,
   DoctorNavTab,
+  PendingAudioCapture,
   PerspectiveMode,
   StudentFlowView,
   StudentNavTab,
+  StudentProgressState,
   TeachingSession,
   UserRole,
   WardLearnState,
 } from './types';
-import { buildDraftSessionContent, generateSessionCode } from './utils/workflow';
+import { generateSessionCode } from './utils/workflow';
+import {
+  markPerspectiveVisited,
+  recordQuestionAttempt,
+  recordQuizSubmission,
+} from './utils/revisionEngine';
 
 const STORAGE_KEY = 'wardlearn_demo_state_v1';
+
+function normalizeStudentProgress(
+  raw: Partial<StudentProgressState> | undefined,
+  fallbackPerspective: PerspectiveMode = 'common'
+): StudentProgressState {
+  const base = createEmptyStudentProgress(fallbackPerspective);
+  if (!raw) return base;
+  return {
+    ...base,
+    ...raw,
+    completedSessionIds: Array.isArray(raw.completedSessionIds)
+      ? raw.completedSessionIds
+      : base.completedSessionIds,
+    masteredFlashcardIds: Array.isArray(raw.masteredFlashcardIds)
+      ? raw.masteredFlashcardIds
+      : base.masteredFlashcardIds,
+    reviewAgainFlashcardIds: Array.isArray(raw.reviewAgainFlashcardIds)
+      ? raw.reviewAgainFlashcardIds
+      : base.reviewAgainFlashcardIds,
+    quizScores: raw.quizScores ?? base.quizScores,
+    assistantHistory: raw.assistantHistory ?? base.assistantHistory,
+    sessionRevision: raw.sessionRevision ?? base.sessionRevision,
+    preferredPerspective: raw.preferredPerspective ?? fallbackPerspective,
+  };
+}
 
 function loadInitialState(): WardLearnState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialState();
-    const parsed = JSON.parse(raw) as WardLearnState;
-    if (!parsed || !Array.isArray(parsed.sessions) || !parsed.progress) {
+    const parsed = JSON.parse(raw) as Partial<WardLearnState>;
+    if (!parsed || !Array.isArray(parsed.sessions)) {
       return createInitialState();
     }
-    return parsed;
+    const fresh = createInitialState();
+    const activeStudentId =
+      parsed.activeStudentId &&
+      DEMO_STUDENTS.some((s) => s.id === parsed.activeStudentId)
+        ? parsed.activeStudentId
+        : 'st-1';
+
+    const studentProgressById: Record<string, StudentProgressState> = {};
+    for (const student of DEMO_STUDENTS) {
+      const storedForStudent = parsed.studentProgressById?.[student.id];
+      if (storedForStudent) {
+        studentProgressById[student.id] = normalizeStudentProgress(
+          storedForStudent,
+          student.preferredPerspective
+        );
+      } else if (student.id === 'st-1' && parsed.progress) {
+        // Seamless migration from older v1 single-progress localStorage
+        studentProgressById[student.id] = normalizeStudentProgress(
+          parsed.progress,
+          student.preferredPerspective
+        );
+      } else {
+        studentProgressById[student.id] =
+          fresh.studentProgressById[student.id] ??
+          createEmptyStudentProgress(student.preferredPerspective);
+      }
+    }
+
+    const activeProgress =
+      studentProgressById[activeStudentId] ?? fresh.progress;
+
+    return {
+      role: parsed.role === 'student' ? 'student' : 'doctor',
+      activeStudentId,
+      sessions: parsed.sessions,
+      progress: activeProgress,
+      studentProgressById,
+    };
   } catch {
     return createInitialState();
   }
@@ -69,12 +143,13 @@ export default function App() {
     durationSeconds: 0,
     markers: [],
   });
+  const [pendingAudio, setPendingAudio] = useState<PendingAudioCapture | null>(null);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [revisionSessionId, setRevisionSessionId] = useState<string | undefined>(
     undefined
   );
 
-  // Persist to localStorage
+  // Persist text-only session state & student progress to localStorage (never raw audio)
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -82,6 +157,50 @@ export default function App() {
       // Ignore storage quota errors in restricted browsers.
     }
   }, [state]);
+
+  const clearPendingAudio = useCallback(() => {
+    setPendingAudio((prev) => {
+      if (prev?.objectUrl) {
+        URL.revokeObjectURL(prev.objectUrl);
+      }
+      return null;
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pendingAudio?.objectUrl) {
+        URL.revokeObjectURL(pendingAudio.objectUrl);
+      }
+    };
+  }, [pendingAudio]);
+
+  const activeStudent =
+    DEMO_STUDENTS.find((s) => s.id === state.activeStudentId) ?? DEMO_STUDENTS[0];
+  const currentProgress =
+    state.studentProgressById[activeStudent.id] ?? state.progress;
+
+  const updateActiveStudentProgress = useCallback(
+    (updater: (prev: StudentProgressState) => StudentProgressState) => {
+      setState((prev) => {
+        const studentId = prev.activeStudentId;
+        const current =
+          prev.studentProgressById[studentId] ??
+          prev.progress ??
+          createEmptyStudentProgress();
+        const nextProgress = updater(current);
+        return {
+          ...prev,
+          progress: nextProgress,
+          studentProgressById: {
+            ...prev.studentProgressById,
+            [studentId]: nextProgress,
+          },
+        };
+      });
+    },
+    []
+  );
 
   const activeSession =
     state.sessions.find((s) => s.id === activeSessionId) ??
@@ -111,6 +230,7 @@ export default function App() {
 
   // Doctor workflow handlers
   const openSessionSetup = () => {
+    clearPendingAudio();
     setDoctorTab('home');
     setDoctorFlow('setup');
   };
@@ -120,30 +240,34 @@ export default function App() {
     department: string;
     audience: AudienceType;
   }) => {
+    clearPendingAudio();
     setPendingConfig({ ...config, durationSeconds: 0, markers: [] });
     setDoctorFlow('recording');
   };
 
-  const handleEndDemoSession = (durationSeconds: number, markers: string[]) => {
-    setPendingConfig((prev) => ({ ...prev, durationSeconds, markers }));
+  const handleAudioCaptured = (capture: PendingAudioCapture, markers: string[]) => {
+    setPendingAudio((prev) => {
+      if (prev?.objectUrl && prev.objectUrl !== capture.objectUrl) {
+        URL.revokeObjectURL(prev.objectUrl);
+      }
+      return capture;
+    });
+    setPendingConfig((prev) => ({
+      ...prev,
+      durationSeconds: capture.durationSeconds,
+      markers,
+    }));
     setDoctorFlow('processing');
   };
 
-  const handleProcessingComplete = useCallback(() => {
-    const newDraft = buildDraftSessionContent({
-      topic: pendingConfig.topic,
-      department: pendingConfig.department,
-      audience: pendingConfig.audience,
-      durationSeconds: pendingConfig.durationSeconds,
-      markers: pendingConfig.markers,
-    });
+  const handleProcessingComplete = useCallback((newDraft: TeachingSession) => {
     setState((prev) => ({
       ...prev,
       sessions: [newDraft, ...prev.sessions],
     }));
     setActiveSessionId(newDraft.id);
     setDoctorFlow('review');
-  }, [pendingConfig]);
+  }, []);
 
   const handleReviewExistingSession = (session: TeachingSession) => {
     setActiveSessionId(session.id);
@@ -180,6 +304,7 @@ export default function App() {
         sessions: prev.sessions.map((s) => (s.id === approved.id ? approved : s)),
       };
     });
+    clearPendingAudio();
     setActiveSessionId(resolvedSessionId);
     setDoctorFlow('share');
   };
@@ -190,16 +315,44 @@ export default function App() {
     setDoctorFlow('share');
   };
 
+  const handleSelectStudent = (studentId: string) => {
+    const target = DEMO_STUDENTS.find((s) => s.id === studentId);
+    if (!target) return;
+    setState((prev) => {
+      const nextProgress =
+        prev.studentProgressById[studentId] ??
+        createEmptyStudentProgress(target.preferredPerspective);
+      return {
+        ...prev,
+        activeStudentId: studentId,
+        progress: nextProgress,
+        studentProgressById: {
+          ...prev.studentProgressById,
+          [studentId]: nextProgress,
+        },
+      };
+    });
+  };
+
   const handlePreviewAsStudent = (session: TeachingSession) => {
     setActiveSessionId(session.id);
-    setState((prev) => ({
-      ...prev,
-      role: 'student',
-      progress: {
-        ...prev.progress,
+    setState((prev) => {
+      const current =
+        prev.studentProgressById[prev.activeStudentId] ?? prev.progress;
+      const nextProgress: StudentProgressState = {
+        ...current,
         lastViewedSessionId: session.id,
-      },
-    }));
+      };
+      return {
+        ...prev,
+        role: 'student',
+        progress: nextProgress,
+        studentProgressById: {
+          ...prev.studentProgressById,
+          [prev.activeStudentId]: nextProgress,
+        },
+      };
+    });
     setStudentTab('learning');
     setStudentFlow('session');
   };
@@ -211,11 +364,30 @@ export default function App() {
 
   const handleOpenLearningSession = (session: TeachingSession) => {
     setActiveSessionId(session.id);
-    setState((prev) => ({
+    updateActiveStudentProgress((prev) => ({
       ...prev,
-      progress: {
-        ...prev.progress,
-        lastViewedSessionId: session.id,
+      lastViewedSessionId: session.id,
+    }));
+    setStudentTab('learning');
+    setStudentFlow('session');
+  };
+
+  const handleOpenSessionWithPerspective = (
+    session: TeachingSession,
+    perspective: PerspectiveMode
+  ) => {
+    setActiveSessionId(session.id);
+    updateActiveStudentProgress((prev) => ({
+      ...prev,
+      lastViewedSessionId: session.id,
+      preferredPerspective: perspective,
+      sessionRevision: {
+        ...prev.sessionRevision,
+        [session.id]: markPerspectiveVisited(
+          prev.sessionRevision[session.id],
+          session.id,
+          perspective
+        ),
       },
     }));
     setStudentTab('learning');
@@ -223,27 +395,37 @@ export default function App() {
   };
 
   const handleChangePerspective = (mode: PerspectiveMode) => {
-    setState((prev) => ({
-      ...prev,
-      progress: {
-        ...prev.progress,
+    updateActiveStudentProgress((prev) => {
+      const targetSessionId =
+        studentFlow === 'session' && activeSessionId
+          ? activeSessionId
+          : prev.lastViewedSessionId;
+      return {
+        ...prev,
         preferredPerspective: mode,
-      },
-    }));
+        sessionRevision: targetSessionId
+          ? {
+              ...prev.sessionRevision,
+              [targetSessionId]: markPerspectiveVisited(
+                prev.sessionRevision[targetSessionId],
+                targetSessionId,
+                mode
+              ),
+            }
+          : prev.sessionRevision,
+      };
+    });
   };
 
   const handleToggleCompleted = (sessionId: string) => {
-    setState((prev) => {
-      const exists = prev.progress.completedSessionIds.includes(sessionId);
+    updateActiveStudentProgress((prev) => {
+      const exists = prev.completedSessionIds.includes(sessionId);
       const completedSessionIds = exists
-        ? prev.progress.completedSessionIds.filter((id) => id !== sessionId)
-        : [...prev.progress.completedSessionIds, sessionId];
+        ? prev.completedSessionIds.filter((id) => id !== sessionId)
+        : [...prev.completedSessionIds, sessionId];
       return {
         ...prev,
-        progress: {
-          ...prev.progress,
-          completedSessionIds,
-        },
+        completedSessionIds,
       };
     });
   };
@@ -252,31 +434,22 @@ export default function App() {
     sessionId: string,
     messages: AssistantMessage[]
   ) => {
-    setState((prev) => ({
+    updateActiveStudentProgress((prev) => ({
       ...prev,
-      progress: {
-        ...prev.progress,
-        assistantHistory: {
-          ...prev.progress.assistantHistory,
-          [sessionId]: [
-            ...(prev.progress.assistantHistory[sessionId] ?? []),
-            ...messages,
-          ],
-        },
+      assistantHistory: {
+        ...prev.assistantHistory,
+        [sessionId]: [...(prev.assistantHistory[sessionId] ?? []), ...messages],
       },
     }));
   };
 
   const handleClearAssistantMessages = (sessionId: string) => {
-    setState((prev) => {
-      const nextHistory = { ...prev.progress.assistantHistory };
+    updateActiveStudentProgress((prev) => {
+      const nextHistory = { ...prev.assistantHistory };
       delete nextHistory[sessionId];
       return {
         ...prev,
-        progress: {
-          ...prev.progress,
-          assistantHistory: nextHistory,
-        },
+        assistantHistory: nextHistory,
       };
     });
   };
@@ -285,9 +458,9 @@ export default function App() {
     cardId: string,
     status: 'mastered' | 'review'
   ) => {
-    setState((prev) => {
-      const mastered = new Set(prev.progress.masteredFlashcardIds);
-      const reviewAgain = new Set(prev.progress.reviewAgainFlashcardIds);
+    updateActiveStudentProgress((prev) => {
+      const mastered = new Set(prev.masteredFlashcardIds);
+      const reviewAgain = new Set(prev.reviewAgainFlashcardIds);
       if (status === 'mastered') {
         mastered.add(cardId);
         reviewAgain.delete(cardId);
@@ -297,11 +470,8 @@ export default function App() {
       }
       return {
         ...prev,
-        progress: {
-          ...prev.progress,
-          masteredFlashcardIds: Array.from(mastered),
-          reviewAgainFlashcardIds: Array.from(reviewAgain),
-        },
+        masteredFlashcardIds: Array.from(mastered),
+        reviewAgainFlashcardIds: Array.from(reviewAgain),
       };
     });
   };
@@ -309,16 +479,46 @@ export default function App() {
   const handleSaveQuizScore = (
     sessionId: string,
     correct: number,
-    total: number
+    total: number,
+    answers: Record<string, number>
   ) => {
-    setState((prev) => ({
+    const session = state.sessions.find((s) => s.id === sessionId);
+    updateActiveStudentProgress((prev) => ({
       ...prev,
-      progress: {
-        ...prev.progress,
-        quizScores: {
-          ...prev.progress.quizScores,
-          [sessionId]: { correct, total },
-        },
+      quizScores: {
+        ...prev.quizScores,
+        [sessionId]: { correct, total },
+      },
+      sessionRevision: session
+        ? {
+            ...prev.sessionRevision,
+            [sessionId]: recordQuizSubmission(
+              prev.sessionRevision[sessionId],
+              session,
+              answers
+            ),
+          }
+        : prev.sessionRevision,
+    }));
+  };
+
+  const handleRecordAdaptiveAttempt = (
+    session: TeachingSession,
+    question: AdaptiveQuestion,
+    correct: boolean,
+    studentResponse: string
+  ) => {
+    updateActiveStudentProgress((prev) => ({
+      ...prev,
+      sessionRevision: {
+        ...prev.sessionRevision,
+        [session.id]: recordQuestionAttempt(
+          prev.sessionRevision[session.id],
+          session,
+          question,
+          correct,
+          studentResponse
+        ),
       },
     }));
   };
@@ -330,6 +530,7 @@ export default function App() {
   };
 
   const handleResetDemo = () => {
+    clearPendingAudio();
     const fresh = createInitialState();
     setState(fresh);
     setDoctorTab('home');
@@ -355,11 +556,11 @@ export default function App() {
       pageTitle = 'New teaching session';
       breadcrumb = 'Doctor / Session Setup';
     } else if (doctorFlow === 'recording') {
-      pageTitle = 'Demo teaching session';
-      breadcrumb = 'Doctor / Recording (Simulated)';
+      pageTitle = 'Capture teaching audio';
+      breadcrumb = 'Doctor / Audio Capture';
     } else if (doctorFlow === 'processing') {
-      pageTitle = 'Organizing session';
-      breadcrumb = 'Doctor / AI Processing (Simulated)';
+      pageTitle = 'Transcribing & organizing';
+      breadcrumb = 'Doctor / Gemini Processing';
     } else if (doctorFlow === 'review') {
       pageTitle = 'Review teaching material';
       breadcrumb = 'Doctor / Educator Review';
@@ -450,6 +651,7 @@ export default function App() {
       pageTitle={pageTitle}
       breadcrumb={breadcrumb}
       headerAction={headerAction}
+      studentName={activeStudent.name}
     >
       {state.role === 'doctor' ? (
         <>
@@ -465,8 +667,11 @@ export default function App() {
               topic={pendingConfig.topic}
               department={pendingConfig.department}
               audience={pendingConfig.audience}
-              onEndSession={handleEndDemoSession}
-              onCancel={() => setDoctorFlow('dashboard')}
+              onAudioCaptured={handleAudioCaptured}
+              onCancel={() => {
+                clearPendingAudio();
+                setDoctorFlow('dashboard');
+              }}
             />
           )}
 
@@ -474,14 +679,30 @@ export default function App() {
             <AIProcessingScreen
               topic={pendingConfig.topic}
               department={pendingConfig.department}
+              audience={pendingConfig.audience}
+              markers={pendingConfig.markers}
+              pendingAudio={pendingAudio}
+              onDeleteAudio={clearPendingAudio}
               onComplete={handleProcessingComplete}
+              onBackToCapture={() => setDoctorFlow('recording')}
             />
           )}
 
           {doctorFlow === 'review' && activeSession && (
             <DoctorReview
+              key={activeSession.id}
               session={activeSession}
-              onBack={() => setDoctorFlow('dashboard')}
+              ephemeralAudioUrl={
+                activeSession.audioSourceType === 'microphone' ||
+                activeSession.audioSourceType === 'upload'
+                  ? pendingAudio?.objectUrl ?? null
+                  : null
+              }
+              onDeleteAudio={clearPendingAudio}
+              onBack={() => {
+                clearPendingAudio();
+                setDoctorFlow('dashboard');
+              }}
               onSaveDraft={handleSaveDraft}
               onApproveAndShare={handleApproveAndShare}
             />
@@ -521,7 +742,7 @@ export default function App() {
           {doctorFlow === 'dashboard' && doctorTab === 'profile' && (
             <ProfileView
               role="doctor"
-              preferredPerspective={state.progress.preferredPerspective}
+              preferredPerspective={currentProgress.preferredPerspective}
               onChangePerspective={handleChangePerspective}
               onSwitchRole={handleRoleChange}
               onResetDemo={handleResetDemo}
@@ -541,17 +762,18 @@ export default function App() {
           {studentFlow === 'session' && activeSession && (
             <LearningSessionView
               session={activeSession}
-              preferredPerspective={state.progress.preferredPerspective}
+              preferredPerspective={currentProgress.preferredPerspective}
               onChangePerspective={handleChangePerspective}
-              isCompleted={state.progress.completedSessionIds.includes(
+              isCompleted={currentProgress.completedSessionIds.includes(
                 activeSession.id
               )}
               onMarkCompleted={handleToggleCompleted}
               assistantMessages={
-                state.progress.assistantHistory[activeSession.id] ?? []
+                currentProgress.assistantHistory[activeSession.id] ?? []
               }
               onAppendAssistantMessages={handleAppendAssistantMessages}
               onClearAssistantMessages={handleClearAssistantMessages}
+              revisionProgress={currentProgress.sessionRevision[activeSession.id]}
               onBack={() => {
                 setStudentFlow('dashboard');
                 setStudentTab('learning');
@@ -563,7 +785,8 @@ export default function App() {
           {studentFlow === 'dashboard' && studentTab === 'home' && (
             <StudentDashboard
               sessions={state.sessions}
-              progress={state.progress}
+              progress={currentProgress}
+              studentName={activeStudent.name}
               onJoinSession={handleOpenJoinSession}
               onOpenSession={handleOpenLearningSession}
               onOpenRevision={() => handleGoToRevision()}
@@ -573,7 +796,7 @@ export default function App() {
           {studentFlow === 'dashboard' && studentTab === 'learning' && (
             <StudentLearningLibrary
               sessions={state.sessions}
-              completedSessionIds={state.progress.completedSessionIds}
+              completedSessionIds={currentProgress.completedSessionIds}
               onJoinSession={handleOpenJoinSession}
               onOpenSession={handleOpenLearningSession}
             />
@@ -582,20 +805,28 @@ export default function App() {
           {studentFlow === 'dashboard' && studentTab === 'revision' && (
             <StudentRevision
               sessions={state.sessions}
-              progress={state.progress}
+              progress={currentProgress}
+              students={DEMO_STUDENTS}
+              activeStudentId={activeStudent.id}
+              onSelectStudent={handleSelectStudent}
               initialSessionId={revisionSessionId}
               onRateFlashcard={handleRateFlashcard}
               onSaveQuizScore={handleSaveQuizScore}
+              onRecordAdaptiveAttempt={handleRecordAdaptiveAttempt}
+              onOpenPerspective={handleOpenSessionWithPerspective}
             />
           )}
 
           {studentFlow === 'dashboard' && studentTab === 'profile' && (
             <ProfileView
               role="student"
-              preferredPerspective={state.progress.preferredPerspective}
+              preferredPerspective={currentProgress.preferredPerspective}
               onChangePerspective={handleChangePerspective}
               onSwitchRole={handleRoleChange}
               onResetDemo={handleResetDemo}
+              students={DEMO_STUDENTS}
+              activeStudentId={activeStudent.id}
+              onSelectStudent={handleSelectStudent}
             />
           )}
         </>

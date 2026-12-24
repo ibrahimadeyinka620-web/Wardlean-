@@ -135,12 +135,14 @@ export function SessionSetup({ onBack, onStartDemoSession }: SessionSetupProps) 
             </div>
           </fieldset>
 
-          {/* Notice about simulation */}
+          {/* Privacy & Demo Notice */}
           <div className="rounded-xl bg-[#F7FCF9] border border-[#D7E5DD] p-4 text-xs leading-relaxed text-[#475569]">
-            <span className="font-semibold text-[#172554]">Demo simulation:</span>{' '}
-            This prototype does not capture microphone audio or real patient
-            information. Ending the demo session prepares fictional teaching notes
-            for your review.
+            <span className="font-semibold text-[#172554]">
+              DEMO DATA — NOT FOR REAL PATIENTS:
+            </span>{' '}
+            On the next screen you can record live teaching audio with your
+            microphone or upload an audio file. Audio is transcribed on the server
+            and never saved permanently.
           </div>
 
           <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-3 pt-2">
@@ -156,7 +158,7 @@ export function SessionSetup({ onBack, onStartDemoSession }: SessionSetupProps) 
               className="min-h-[48px] px-6 rounded-xl bg-[#0F766E] hover:bg-[#0D645D] text-white text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <Mic className="h-4 w-4" />
-              Start Demo Session
+              Continue to Audio Capture
             </button>
           </div>
         </form>

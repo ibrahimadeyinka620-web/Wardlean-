@@ -1,13 +1,21 @@
-import type { CohortStudent, TeachingSession, WardLearnState } from '../types';
+import type {
+  CohortStudent,
+  DemoStudentProfile,
+  StudentProgressState,
+  TeachingSession,
+  WardLearnState,
+} from '../types';
 
 export const DOCTOR_AVATAR_URL =
-  '/src/assets/images/avatar_doctor_patel_1797743711015.jpg';
+  '/src/assets/images/doctor_patel_real.jpg';
 export const STUDENT_AVATAR_URL =
-  '/src/assets/images/avatar_student_alex_1797743710760.jpg';
+  '/src/assets/images/student_alex_real.jpg';
 export const ORTHO_DIAGRAM_URL =
-  '/src/assets/images/ortho_implant_diagram_1797743712419.jpg';
+  '/src/assets/images/ortho_distal_radius_xray.jpg';
 export const CARDIAC_DIAGRAM_URL =
-  '/src/assets/images/cardiac_valve_diagram_1797743712240.jpg';
+  '/src/assets/images/cardiac_echo_real.jpg';
+export const WARD_ROUND_HERO_URL =
+  '/src/assets/images/ward_round_real.jpg';
 
 export const DEPARTMENTS = [
   'Orthopaedics',
@@ -31,7 +39,7 @@ export const INITIAL_SESSIONS: TeachingSession[] = [
     shareCode: 'WL-4082',
     learnersReached: 24,
     imageUrl: ORTHO_DIAGRAM_URL,
-    imageAlt: 'Illustration of a titanium distal radius locking plate with directional load arrows',
+    imageAlt: 'Radiograph of a distal radius fracture stabilized with fixation pins',
     summary:
       'A fictional ward teaching session comparing conservative casting with volar locking plate fixation for unstable distal radius fractures. The discussion links fracture geometry and neurovascular safety with implant stiffness, load transfer, and titanium alloy selection.',
     transcript: [
@@ -233,7 +241,7 @@ export const INITIAL_SESSIONS: TeachingSession[] = [
     shareCode: 'WL-6120',
     learnersReached: 19,
     imageUrl: CARDIAC_DIAGRAM_URL,
-    imageAlt: 'Scientific illustration of a transcatheter aortic valve mesh stent beside an aortic root outline',
+    imageAlt: 'Clinical echocardiogram ultrasound screen with Doppler sector overlay',
     summary:
       'A fictional interdisciplinary seminar examining how severe aortic stenosis alters pressure gradients across the aortic valve and how collapsible stent frames enable minimally invasive transcatheter replacement.',
     transcript: [
@@ -683,20 +691,111 @@ export const COHORT_STUDENTS: CohortStudent[] = [
   },
 ];
 
+export const DEMO_STUDENTS: DemoStudentProfile[] = [
+  {
+    id: 'st-1',
+    name: 'Alex Okonkwo',
+    track: 'Dual Track',
+    yearLabel: 'Year 4 · Med & Bioeng',
+    avatarInitials: 'AO',
+    preferredPerspective: 'common',
+  },
+  {
+    id: 'st-2',
+    name: 'Priya Nair',
+    track: 'Medical',
+    yearLabel: 'Year 4 · Medicine',
+    avatarInitials: 'PN',
+    preferredPerspective: 'medical',
+  },
+  {
+    id: 'st-3',
+    name: 'Lucas Meyer',
+    track: 'Engineering',
+    yearLabel: 'MSc · Biomedical Eng',
+    avatarInitials: 'LM',
+    preferredPerspective: 'engineering',
+  },
+];
+
+export function createEmptyStudentProgress(
+  preferredPerspective: StudentProgressState['preferredPerspective'] = 'common'
+): StudentProgressState {
+  return {
+    completedSessionIds: [],
+    lastViewedSessionId: 'session-ortho-4082',
+    masteredFlashcardIds: [],
+    reviewAgainFlashcardIds: [],
+    quizScores: {},
+    preferredPerspective,
+    assistantHistory: {},
+    sessionRevision: {},
+  };
+}
+
 export function createInitialState(): WardLearnState {
+  const alexProgress: StudentProgressState = {
+    completedSessionIds: ['session-cardio-6120'],
+    lastViewedSessionId: 'session-ortho-4082',
+    masteredFlashcardIds: ['fc-ortho-1', 'fc-cardio-1'],
+    reviewAgainFlashcardIds: ['fc-ortho-3'],
+    quizScores: {
+      'session-cardio-6120': { correct: 2, total: 2 },
+    },
+    preferredPerspective: 'common',
+    assistantHistory: {},
+    sessionRevision: {
+      'session-cardio-6120': {
+        sessionId: 'session-cardio-6120',
+        quizAttempts: 1,
+        totalAnswered: 2,
+        correctAnswers: 2,
+        incorrectAnswers: 0,
+        topics: {
+          'session-cardio-6120-topic-engineering': {
+            topicId: 'session-cardio-6120-topic-engineering',
+            topicName: 'Nitinol Frames & Sealing Mechanics',
+            sourceSection: 'Engineering Perspective',
+            category: 'Engineering',
+            attempts: 1,
+            correct: 1,
+            incorrect: 0,
+            consecutiveCorrect: 1,
+            missedQuestionIds: [],
+            lastOutcome: 'correct',
+            lastAttemptAt: '2026-12-18T10:00:00.000Z',
+          },
+          'session-cardio-6120-topic-clinical': {
+            topicId: 'session-cardio-6120-topic-clinical',
+            topicName: 'Hemodynamics & Pressure Gradients',
+            sourceSection: 'Medical Perspective',
+            category: 'Clinical',
+            attempts: 1,
+            correct: 1,
+            incorrect: 0,
+            consecutiveCorrect: 1,
+            missedQuestionIds: [],
+            lastOutcome: 'correct',
+            lastAttemptAt: '2026-12-18T10:00:00.000Z',
+          },
+        },
+        missedQuestionIds: [],
+        recentAttempts: [],
+        visitedPerspectives: ['common', 'medical'],
+        lastPracticedAt: '2026-12-18T10:00:00.000Z',
+      },
+    },
+  };
+
   return {
     role: 'doctor',
+    activeStudentId: 'st-1',
     sessions: INITIAL_SESSIONS,
-    progress: {
-      completedSessionIds: ['session-cardio-6120'],
-      lastViewedSessionId: 'session-ortho-4082',
-      masteredFlashcardIds: ['fc-ortho-1', 'fc-cardio-1'],
-      reviewAgainFlashcardIds: ['fc-ortho-3'],
-      quizScores: {
-        'session-cardio-6120': { correct: 2, total: 2 },
-      },
-      preferredPerspective: 'common',
-      assistantHistory: {},
+    progress: alexProgress,
+    studentProgressById: {
+      'st-1': alexProgress,
+      'st-2': createEmptyStudentProgress('medical'),
+      'st-3': createEmptyStudentProgress('engineering'),
     },
   };
 }

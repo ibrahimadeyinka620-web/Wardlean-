@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   Plus,
   RotateCcw,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import type { ReviewSectionKey, TeachingSession } from '../../types';
@@ -11,6 +13,8 @@ import { formatDurationLabel } from '../../utils/workflow';
 
 interface DoctorReviewProps {
   session: TeachingSession;
+  ephemeralAudioUrl?: string | null;
+  onDeleteAudio?: () => void;
   onBack: () => void;
   onSaveDraft: (updated: TeachingSession) => void;
   onApproveAndShare: (updated: TeachingSession) => void;
@@ -26,6 +30,8 @@ const SECTION_LABELS: Record<ReviewSectionKey, string> = {
 
 export function DoctorReview({
   session,
+  ephemeralAudioUrl,
+  onDeleteAudio,
   onBack,
   onSaveDraft,
   onApproveAndShare,
@@ -33,6 +39,7 @@ export function DoctorReview({
   const [draft, setDraft] = useState<TeachingSession>(() => structuredClone(session));
   const [newPoint, setNewPoint] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
+  const [audioDeletedNotice, setAudioDeletedNotice] = useState(false);
 
   const isRemoved = (key: ReviewSectionKey) => draft.removedSections.includes(key);
 
@@ -61,6 +68,55 @@ export function DoctorReview({
     setNewPoint('');
   };
 
+  const handleAddTranscriptLine = () => {
+    setDraft((prev) => ({
+      ...prev,
+      transcript: [
+        ...prev.transcript,
+        {
+          id: `${prev.id}-t-${Date.now()}`,
+          speaker: 'Dr. Maya Patel',
+          timestamp: '00:00',
+          text: '',
+        },
+      ],
+    }));
+  };
+
+  const handleAddTerm = () => {
+    setDraft((prev) => ({
+      ...prev,
+      terminology: [
+        ...prev.terminology,
+        {
+          id: `${prev.id}-term-${Date.now()}`,
+          term: '',
+          definition: '',
+          context: 'Added during doctor review.',
+          lens: 'common',
+        },
+      ],
+    }));
+  };
+
+  const handleAddQuestion = () => {
+    setDraft((prev) => ({
+      ...prev,
+      questions: [
+        ...prev.questions,
+        {
+          id: `${prev.id}-q-${Date.now()}`,
+          question: '',
+          answer: '',
+          askedBy: 'Educator Prompt',
+        },
+      ],
+    }));
+  };
+
+  const isTranscribed =
+    draft.audioSourceType === 'microphone' || draft.audioSourceType === 'upload';
+
   return (
     <div className="wl-fade-in space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -74,9 +130,62 @@ export function DoctorReview({
         </button>
 
         <span className="text-xs font-medium text-[#B45309]">
-          Awaiting Doctor Approval · Demo Content
+          Awaiting Doctor Approval · {isTranscribed ? 'Transcribed Audio Draft' : 'Demo Content'}
         </span>
       </div>
+
+      {/* Temporary Audio Privacy & Delete Strip */}
+      {(ephemeralAudioUrl || audioDeletedNotice) && (
+        <section className="rounded-2xl bg-[#F7FCF9] border border-[#D7E5DD] p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <p className="text-xs font-semibold text-[#172554] inline-flex items-center gap-1.5">
+                <ShieldCheck className="h-4 w-4 text-[#0F766E]" />
+                Temporary Audio Privacy
+              </p>
+              <p className="text-xs text-[#475569]">
+                {audioDeletedNotice || !ephemeralAudioUrl
+                  ? 'Raw audio has been deleted from browser memory. Only text materials remain.'
+                  : 'Raw audio stays in temporary memory only (never stored permanently) so you can verify unclear phrases.'}
+              </p>
+            </div>
+            {ephemeralAudioUrl && onDeleteAudio && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteAudio();
+                  setAudioDeletedNotice(true);
+                }}
+                className="min-h-[38px] px-3.5 rounded-xl bg-white hover:bg-[#FEF2F2] border border-[#FECACA] text-xs font-semibold text-[#DC2626] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete audio
+              </button>
+            )}
+          </div>
+          {ephemeralAudioUrl && (
+            <audio controls src={ephemeralAudioUrl} className="w-full h-10" />
+          )}
+        </section>
+      )}
+
+      {/* Uncertain / Inaudible Segments Notice */}
+      {draft.uncertainNotes && draft.uncertainNotes.length > 0 && (
+        <section
+          role="note"
+          className="rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] p-5 space-y-2"
+        >
+          <p className="text-xs font-semibold text-[#92400E] inline-flex items-center gap-1.5">
+            <AlertTriangle className="h-4 w-4 text-[#B45309]" />
+            Uncertain or inaudible audio segments detected — please verify before sharing
+          </p>
+          <ul className="space-y-1 text-xs text-[#92400E] list-disc pl-5">
+            {draft.uncertainNotes.map((note, idx) => (
+              <li key={idx}>{note}</li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* Title & Metadata Card */}
       <div className="rounded-2xl bg-white border border-[#D7E5DD] p-6 space-y-4">
@@ -99,7 +208,8 @@ export function DoctorReview({
               {draft.department} · {draft.audience} ·{' '}
               <span className="tabular-nums">
                 {formatDurationLabel(draft.durationSeconds)}
-              </span>{' '}
+              </span>
+              {draft.transcriptionModel ? ` · Transcribed with ${draft.transcriptionModel}` : ''}{' '}
               · Review and edit before students can access this session
             </p>
           </div>
@@ -286,6 +396,7 @@ export function DoctorReview({
                   <input
                     type="text"
                     aria-label={`Term ${idx + 1} name`}
+                    placeholder="Medical or engineering term..."
                     value={item.term}
                     onChange={(e) => {
                       const updated = [...draft.terminology];
@@ -302,7 +413,7 @@ export function DoctorReview({
                         terminology: draft.terminology.filter((t) => t.id !== item.id),
                       })
                     }
-                    aria-label={`Remove term ${item.term}`}
+                    aria-label={`Remove term ${item.term || idx + 1}`}
                     className="min-h-[36px] min-w-[36px] rounded-lg text-[#64748B] hover:text-[#DC2626] hover:bg-[#FEF2F2] flex items-center justify-center cursor-pointer"
                   >
                     <Trash2 className="h-4 w-4" />
@@ -311,6 +422,7 @@ export function DoctorReview({
                 <textarea
                   rows={2}
                   aria-label={`Term ${idx + 1} definition`}
+                  placeholder="Clear, accurate educational definition..."
                   value={item.definition}
                   onChange={(e) => {
                     const updated = [...draft.terminology];
@@ -322,6 +434,14 @@ export function DoctorReview({
               </div>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={handleAddTerm}
+            className="min-h-[40px] px-4 rounded-xl bg-[#F0FDF4] hover:bg-[#E6F6F4] border border-[#D7E5DD] text-xs font-semibold text-[#0F766E] inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add term
+          </button>
         </section>
       )}
 
@@ -334,7 +454,9 @@ export function DoctorReview({
                 Discussion transcript
               </h3>
               <p className="text-xs text-[#475569]">
-                Simulated educational transcript lines ready for quick cleanup.
+                {isTranscribed
+                  ? 'Transcribed from your teaching audio — inspect, correct clinical phrasing, or remove lines before approval.'
+                  : 'Simulated educational transcript lines ready for quick cleanup.'}
               </p>
             </div>
             <button
@@ -353,11 +475,29 @@ export function DoctorReview({
                 key={line.id}
                 className="flex flex-col sm:flex-row sm:items-start gap-2.5 pb-3 border-b border-[#E6F0EA] last:border-b-0 last:pb-0"
               >
-                <div className="sm:w-40 shrink-0 text-xs pt-2">
-                  <p className="font-semibold text-[#172554]">{line.speaker}</p>
-                  <p className="font-mono text-[#64748B] tabular-nums">
-                    {line.timestamp}
-                  </p>
+                <div className="sm:w-44 shrink-0 space-y-1.5">
+                  <input
+                    type="text"
+                    aria-label={`Transcript speaker ${idx + 1}`}
+                    value={line.speaker}
+                    onChange={(e) => {
+                      const updated = [...draft.transcript];
+                      updated[idx] = { ...line, speaker: e.target.value };
+                      setDraft({ ...draft, transcript: updated });
+                    }}
+                    className="w-full rounded-lg bg-[#F7FCF9] border border-[#D7E5DD] px-2.5 py-1.5 text-xs font-semibold text-[#172554] focus:bg-white focus:border-[#0F766E]"
+                  />
+                  <input
+                    type="text"
+                    aria-label={`Transcript timestamp ${idx + 1}`}
+                    value={line.timestamp}
+                    onChange={(e) => {
+                      const updated = [...draft.transcript];
+                      updated[idx] = { ...line, timestamp: e.target.value };
+                      setDraft({ ...draft, transcript: updated });
+                    }}
+                    className="w-24 rounded-lg bg-[#F7FCF9] border border-[#D7E5DD] px-2.5 py-1 font-mono text-xs text-[#64748B] tabular-nums focus:bg-white focus:border-[#0F766E]"
+                  />
                 </div>
                 <textarea
                   rows={2}
@@ -386,6 +526,14 @@ export function DoctorReview({
               </div>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={handleAddTranscriptLine}
+            className="min-h-[40px] px-4 rounded-xl bg-[#F0FDF4] hover:bg-[#E6F6F4] border border-[#D7E5DD] text-xs font-semibold text-[#0F766E] inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add transcript line
+          </button>
         </section>
       )}
 
@@ -438,6 +586,7 @@ export function DoctorReview({
                 <input
                   type="text"
                   aria-label={`Question ${idx + 1}`}
+                  placeholder="Question raised during session..."
                   value={item.question}
                   onChange={(e) => {
                     const updated = [...draft.questions];
@@ -449,6 +598,7 @@ export function DoctorReview({
                 <textarea
                   rows={2}
                   aria-label={`Answer ${idx + 1}`}
+                  placeholder="Educator answer grounded in session teaching..."
                   value={item.answer}
                   onChange={(e) => {
                     const updated = [...draft.questions];
@@ -460,8 +610,133 @@ export function DoctorReview({
               </div>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={handleAddQuestion}
+            className="min-h-[40px] px-4 rounded-xl bg-[#F0FDF4] hover:bg-[#E6F6F4] border border-[#D7E5DD] text-xs font-semibold text-[#0F766E] inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add question
+          </button>
         </section>
       )}
+
+      {/* Section 6: Learning Perspectives */}
+      <section className="rounded-2xl bg-white border border-[#D7E5DD] p-6 space-y-5">
+        <div>
+          <h3 className="text-base font-semibold text-[#172554]">
+            Learning perspectives
+          </h3>
+          <p className="text-xs text-[#475569]">
+            Review or refine the Common Foundation, Medical, and Engineering explanations
+            before students view them.
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          <label
+            htmlFor="review-common-foundation"
+            className="block text-xs font-semibold text-[#172554]"
+          >
+            Common foundation overview
+          </label>
+          <textarea
+            id="review-common-foundation"
+            rows={3}
+            value={draft.commonFoundation.overview}
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                commonFoundation: {
+                  ...draft.commonFoundation,
+                  overview: e.target.value,
+                },
+              })
+            }
+            className="w-full rounded-xl bg-[#F7FCF9] border border-[#D7E5DD] p-3 text-sm text-[#334155] focus:bg-white focus:border-[#0F766E]"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="rounded-xl bg-[#F7FCF9] border border-[#E6F0EA] p-4 space-y-2.5">
+            <label
+              htmlFor="review-medical-title"
+              className="block text-xs font-semibold text-[#0F766E]"
+            >
+              Medical perspective
+            </label>
+            <input
+              id="review-medical-title"
+              type="text"
+              value={draft.medicalPerspective.title}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  medicalPerspective: {
+                    ...draft.medicalPerspective,
+                    title: e.target.value,
+                  },
+                })
+              }
+              className="w-full rounded-lg bg-white border border-[#D7E5DD] px-3 py-1.5 text-sm font-semibold text-[#172554]"
+            />
+            <textarea
+              aria-label="Medical perspective summary"
+              rows={3}
+              value={draft.medicalPerspective.summary}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  medicalPerspective: {
+                    ...draft.medicalPerspective,
+                    summary: e.target.value,
+                  },
+                })
+              }
+              className="w-full rounded-lg bg-white border border-[#D7E5DD] px-3 py-2 text-sm text-[#334155]"
+            />
+          </div>
+
+          <div className="rounded-xl bg-[#F7FCF9] border border-[#E6F0EA] p-4 space-y-2.5">
+            <label
+              htmlFor="review-engineering-title"
+              className="block text-xs font-semibold text-[#172554]"
+            >
+              Engineering perspective
+            </label>
+            <input
+              id="review-engineering-title"
+              type="text"
+              value={draft.engineeringPerspective.title}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  engineeringPerspective: {
+                    ...draft.engineeringPerspective,
+                    title: e.target.value,
+                  },
+                })
+              }
+              className="w-full rounded-lg bg-white border border-[#D7E5DD] px-3 py-1.5 text-sm font-semibold text-[#172554]"
+            />
+            <textarea
+              aria-label="Engineering perspective summary"
+              rows={3}
+              value={draft.engineeringPerspective.summary}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  engineeringPerspective: {
+                    ...draft.engineeringPerspective,
+                    summary: e.target.value,
+                  },
+                })
+              }
+              className="w-full rounded-lg bg-white border border-[#D7E5DD] px-3 py-2 text-sm text-[#334155]"
+            />
+          </div>
+        </div>
+      </section>
 
       {/* Bottom Approval Bar */}
       <div className="rounded-2xl bg-white border border-[#D7E5DD] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

@@ -7,6 +7,7 @@ import { ImageWithFallback } from '../ImageWithFallback';
 interface StudentDashboardProps {
   sessions: TeachingSession[];
   progress: StudentProgressState;
+  studentName?: string;
   onJoinSession: () => void;
   onOpenSession: (session: TeachingSession) => void;
   onOpenRevision: () => void;
@@ -15,6 +16,7 @@ interface StudentDashboardProps {
 export function StudentDashboard({
   sessions,
   progress,
+  studentName = 'Alex Okonkwo',
   onJoinSession,
   onOpenSession,
   onOpenRevision,
@@ -28,6 +30,7 @@ export function StudentDashboard({
     progress.masteredFlashcardIds,
     progress.quizScores
   );
+  const firstName = studentName.split(' ')[0] ?? studentName;
 
   return (
     <div className="wl-fade-in space-y-8">
@@ -38,7 +41,7 @@ export function StudentDashboard({
             Medical &amp; Biomedical Engineering Cohort · Fictional Demo
           </p>
           <h2 className="text-2xl md:text-[30px] font-bold tracking-tight text-[#172554] leading-tight text-balance">
-            Welcome back, Alex
+            Welcome back, {firstName}
           </h2>
           <p className="text-[15px] leading-relaxed text-[#334155]">
             Explore doctor-approved teaching discussions from both clinical and
